@@ -5,11 +5,26 @@ const IDS = ['A', 'B', 'C'];
 const cartes = [...document.querySelectorAll('.rep')];
 let S = null, cleQ = null, cleRev = null, cleFin = null, qrPour = null, reveleQ = null, mancheVue = null;
 
-const post = a => fetch('/hote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(a) })
-  .then(r => r.json()).then(j => { if (j.erreur) $('#statut').textContent = j.erreur; });
-const es = new EventSource('/events');
-es.onmessage = e => { $('#coupure').classList.add('cache'); maj(JSON.parse(e.data)); };
-es.onerror = () => $('#coupure').classList.remove('cache');
+// La TV crée la partie et garde son code et son secret d'animateur ; elle redemande l'état chaque seconde (Vercel n'a pas de flux continu).
+let salle = JSON.parse(localStorage.getItem('vob-salle-tv') || 'null'), seq = 0, vu = 0;
+async function api(a) {
+  const id = ++seq;
+  const r = await fetch('/api/jeu', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(a) }).catch(() => null);
+  const j = r ? await r.json().catch(() => ({ erreur: 'Le jeu ne répond pas.' })) : { erreur: 'Connexion perdue… nouvel essai dans un instant.' };
+  if (j.perdue) { salle = null; localStorage.removeItem('vob-salle-tv'); } // partie effacée (12 h sans jouer) : on en crée une autre
+  if (j.erreur) throw Object.assign(Error(j.erreur), { perdue: j.perdue });
+  if (id > vu) { vu = id; maj(j); } // une réponse partie avant une autre plus récente ne fait pas revenir l'écran en arrière
+  return j;
+}
+const post = a => api({ op: 'hote', ...salle, ...a }).catch(e => { $('#statut').textContent = e.message; });
+async function sonder() {
+  try {
+    if (!salle) { const j = await api({ op: 'creer' }); salle = { code: j.code, hote: j.hote }; localStorage.setItem('vob-salle-tv', JSON.stringify(salle)); }
+    else await api({ op: 'etat', code: salle.code });
+    $('#coupure').classList.add('cache');
+  } catch (e) { if (!e.perdue) { $('#coupure').textContent = e.message; $('#coupure').classList.remove('cache'); } }
+  setTimeout(sonder, 1000);
+}
 
 // --- Plein écran : roue dentée, touche F, ou tout premier clic sur la TV.
 const plein = () => document.fullscreenElement || document.webkitFullscreenElement;
@@ -82,7 +97,8 @@ function etat(x, txt, cls) { x.textContent = txt; x.className = 'etat' + (cls ? 
 function maj(s) {
   const avant = S; S = s;
   if (s.reglages.ambiance !== avant?.reglages.ambiance) decor(s.reglages.ambiance);
-  chronoFin = s.reste != null ? Date.now() + s.reste : null;
+  const fin = s.reste != null ? Date.now() + s.reste : null;
+  if (fin === null || chronoFin === null || Math.abs(fin - chronoFin) > 1000) chronoFin = fin; // la réponse arrive avec un peu de retard : le chrono ne saute pas d'une seconde
   document.body.dataset.phase = s.phase;
   const lobby = s.phase === 'lobby';
   $('#accueil').classList.toggle('cache', !lobby);
@@ -100,12 +116,12 @@ function maj(s) {
 }
 
 function accueil(s, avant) {
-  const url = s.urls[0] || '';
+  const site = s.urls ? s.urls[0] : location.origin, url = site ? site + '/?c=' + s.code : ''; // urls : adresses Wi-Fi du PC, seulement en local
   if (url !== qrPour) {
     qrPour = url;
     const q = qrcode(0, 'M'); q.addData(url || 'http://localhost'); q.make();
     $('#qr').innerHTML = url ? q.createSvgTag({ scalable: true, margin: 2 }) : '';
-    $('#url').textContent = url || 'Aucun Wi-Fi détecté sur ce PC';
+    $('#url').replaceChildren(el('span', '', site ? site.replace(/^https?:\/\//, '') : 'Aucun Wi-Fi détecté sur ce PC'), el('b', '', 'Code ' + s.code));
   }
   for (const e of IDS) {
     const d = $('.eq.' + e), ok = s.equipes[e].inscrite && s.enLigne.includes(e);
@@ -151,7 +167,10 @@ function jeu(s, avant) {
     $('#question .theme').textContent = s.theme || '';
     $('#question .q').textContent = colle(s.q);
     $('#podium').replaceChildren();
-    for (const c of cartes) c.className = 'card rep' + (s.phase === 'ecrire' ? ' distribue' : '');
+    for (const c of cartes) { // rien de la manche précédente ne reste sur une carte retournée
+      c.className = 'card rep' + (s.phase === 'ecrire' ? ' distribue' : '');
+      c.querySelector('p').textContent = ''; c.querySelector('.etiquettes').replaceChildren(); c.querySelector('.tampon').replaceChildren();
+    }
     const q = $('#question'); q.classList.remove('pop'); void q.offsetWidth; q.classList.add('pop');
     if (s.phase === 'ecrire') {
       fx.son('nouvelle');
@@ -235,7 +254,9 @@ function confettis(n) {
 
 // Boutons de l'animateur, en bas à droite de la scène.
 function boutons(s) {
-  const l = [];
+  const k = s.phase + s.manche + '/' + s.manches;
+  if (boutons.k === k) return; // pas de bouton remplacé sous le doigt à chaque seconde
+  boutons.k = k; const l = [];
   const b = (txt, a, petit) => { const x = el('button', 'bois' + (petit ? ' petit' : ''), txt); x.onclick = () => post({ type: a }); l.push(x); };
   if (s.phase === 'ecrire') b('Passer la question', 'passer', true);
   if (s.phase === 'deviner') b('Révéler maintenant', 'reveler', true);
@@ -263,3 +284,4 @@ setInterval(() => {
   if ($('#chrono').textContent !== t) { $('#chrono').textContent = t; if (r !== null && r <= 5) fx.son(r ? 'tic' : 'gong'); }
   $('#chrono').classList.toggle('urgent', r !== null && r <= 5);
 }, 250);
+sonder();

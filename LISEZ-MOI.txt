@@ -1,5 +1,12 @@
 VRAI OU BLUFF : jeu de culture générale entre 2 ou 3 équipes
 
+SANS PC (en ligne) : ouvrez https://vraioubluf.vercel.app/tv sur la TV ou n'importe quel écran. Il affiche un code de 4 lettres et un QR code.
+Chaque équipe scanne le QR, ou ouvre https://vraioubluf.vercel.app et tape le code. Chaque écran TV a sa propre partie : plusieurs parties peuvent tourner en même temps.
+À faire une seule fois dans Vercel : votre projet > Storage > Create Database > Upstash for Redis (offre gratuite) > Connect Project, puis Deployments > Redeploy.
+Sans cette base, la TV affiche « Base Redis non branchée ». Choisissez bien Upstash : il fournit les variables KV_REST_API_URL et KV_REST_API_TOKEN que le jeu attend.
+Chaque écran redemande l'état du jeu toutes les secondes, soit environ 40 000 commandes Redis par heure de jeu avec 3 téléphones : surveillez le quota gratuit dans Upstash.
+
+AVEC LE PC (même Wi-Fi, sans internet) :
 1. Branchez le PC sur la TV (HDMI) et installez Node.js si besoin (https://nodejs.org).
 2. Double-cliquez sur LANCER.bat : l'écran du jeu s'ouvre dans le navigateur. Mettez-le en plein écran (F11).
 3. Faites 2 ou 3 équipes. Chaque équipe prend UN téléphone, connecté au même Wi-Fi que le PC, et scanne le QR code affiché sur la TV.

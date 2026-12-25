@@ -95,9 +95,10 @@ body.tv:not([data-phase="lobby"]) #scene { background-image: var(--fond-jeu, url
 /* QR code sur parchemin, à droite. */
 #rejoindre { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(8 * var(--px)); padding: calc(18 * var(--px)); color: var(--brun); text-align: center; }
 #rejoindre .titre { margin: 0; font: 400 calc(25 * var(--px)) / 1 var(--pinceau); }
-#qr { width: calc(160 * var(--px)); height: calc(160 * var(--px)); background: #fff; border-radius: calc(10 * var(--px)); padding: calc(4 * var(--px)); }
+#qr { width: calc(142 * var(--px)); height: calc(142 * var(--px)); background: #fff; border-radius: calc(10 * var(--px)); padding: calc(4 * var(--px)); }
 #qr svg { display: block; width: 100%; height: 100%; }
-#url { margin: 0; font: 700 calc(15 * var(--px)) / 1.2 var(--texte); overflow-wrap: anywhere; }
+#url { margin: 0; font: 700 calc(13 * var(--px)) / 1.2 var(--texte); overflow-wrap: anywhere; }
+#url b { display: block; font: 400 calc(26 * var(--px)) / 1.1 var(--pinceau); letter-spacing: .06em; }
 /* Règles et stats : grand parchemin au centre, décor assombri derrière. */
 #voile { position: absolute; inset: 0; background: rgba(20,10,4,.55); backdrop-filter: blur(3px); }
 .panneau { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: calc(760 * var(--px)); padding: calc(46 * var(--px)) calc(58 * var(--px));
@@ -220,9 +221,12 @@ html:not(.kit) .rep.vraie .face.avant { background: linear-gradient(180deg, #33b
   30%, 50%, 70% { transform: translate(calc(-50% - 10px), calc(-50% - 3px)); } 40%, 60% { transform: translate(calc(-50% + 10px), calc(-50% + 3px)); } }
 #question.pop { animation: pop .6s cubic-bezier(.3,1.5,.5,1); }
 @keyframes pop { from { transform: scale(.7); opacity: 0; filter: blur(6px); } }
-.rep.distribue { animation: distribue .7s cubic-bezier(.25,1.2,.5,1) both; }
+/* Le fondu reste sur les faces : une opacité animée sur la carte elle-même fait aplatir la 3D par Chrome, et la face avant s'affiche alors en miroir à la place du dos. */
+.rep.distribue { animation: distribue .7s cubic-bezier(.25,1.2,.5,1) backwards; }
+.rep.distribue .face { animation: apparait .7s ease-out backwards; animation-delay: inherit; }
 .rep.distribue:nth-child(2) { animation-delay: .12s; } .rep.distribue:nth-child(3) { animation-delay: .24s; }
-@keyframes distribue { from { transform: translate(calc(-260 * var(--px)), calc(-420 * var(--px))) rotateY(180deg) rotate(-25deg); opacity: 0; } }
+@keyframes distribue { from { transform: translate(calc(-260 * var(--px)), calc(-420 * var(--px))) rotateY(180deg) rotate(-25deg); } }
+@keyframes apparait { from { opacity: 0; } }
 .rep.vraie .face.avant { animation: halo 1.1s ease-in-out .3s infinite alternate; }
 @keyframes halo { to { box-shadow: 0 0 calc(34 * var(--px)) calc(8 * var(--px)) rgba(255,226,110,.85); } }
 /* Fin : rayons dorés qui tournent derrière le podium. */
@@ -258,6 +262,7 @@ body.tel > * { position: relative; z-index: 1; }
 .vraie-rep b { display: block; font-size: 1.45em; color: #157a6b; margin-top: .1em; }
 label { font-weight: 800; display: flex; flex-direction: column; gap: .35em; }
 input { font: inherit; padding: .8em 1em; border-radius: .7em; border: 2px solid #c9a46e; background: #fff; color: var(--brun); }
+input.code { text-align: center; font-size: 2em; padding: .35em; letter-spacing: .3em; text-transform: uppercase; }
 .gros { padding: .9em 1em; font-size: 1.15em; width: 100%; }
 .discret { background: linear-gradient(180deg, #d9b27a, #b58650); color: var(--brun); text-shadow: none; }
 .equipe { color: #fff; background: linear-gradient(180deg, color-mix(in srgb, var(--eq) 85%, #fff), var(--eq) 45%, color-mix(in srgb, var(--eq) 75%, #000));

@@ -1,0 +1,7 @@
+{
+  "outputDirectory": "public",
+  "rewrites": [
+    { "source": "/", "destination": "/tel.html" },
+    { "source": "/tv", "destination": "/tv.html" }
+  ]
+}

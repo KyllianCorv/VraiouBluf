@@ -82,6 +82,43 @@ assert.strictEqual(j.tic(Date.now() + 16000), true); assert.strictEqual(j.phase,
 const L = new Jeu(Q), jl = L.rejoindre('A'); L.rejoindre('B'); L.action('A', { type: 'nom', nom: 'Les Rennes' });
 L.hote({ type: 'liberer' }); assert.strictEqual(L.equipeDe(jl), null); assert.strictEqual(L.equipes.A.nom, 'Équipe 1');
 assert.ok(Object.values(L.vue(null).equipes).every(x => !x.inscrite)); assert.throws(() => L.demarrer(), /deux équipes/);
+// Sauvegarde entre deux appels (Vercel) : une partie rechargée en pleine manche montre exactement la même chose à chacun.
+const R = new Jeu(Q, () => 0.3); R.rejoindre('A'); R.rejoindre('B'); R.demarrer(); R.action(R.auteur, { type: 'bluffs', faux: ['u1', 'u2'] });
+const R2 = Jeu.depuis(Q, JSON.parse(JSON.stringify(R))), sans = v => { delete v.reste; return v; };
+for (const e of [null, 'A', 'B']) assert.deepStrictEqual(sans(R2.vue(e)), sans(R.vue(e)));
+assert.ok(!('Q' in JSON.parse(JSON.stringify(R))), 'la pioche de questions n\'est pas sauvegardée');
 const toutes = require('./questions');
 assert.ok(toutes.length >= 300 && toutes.every(x => x.q && x.r && x.theme), 'pioche complète');
-console.log('ok : parties à 2 et 3 équipes, saisies et secrets vérifiés,', toutes.length, 'questions');
+
+// Parties par code (salles.js) sur la base en mémoire : deux parties à la fois, secret de la TV, verrou, présence, chrono paresseux.
+(async () => {
+  const { repondre } = require('./salles'), m = require('./stockage').memoire();
+  assert.strictEqual(await m.cmd('SET', 'k', '1', 'NX', 'PX', 30), 'OK'); assert.strictEqual(await m.cmd('SET', 'k', '2', 'NX', 'PX', 30), null);
+  await new Promise(r => setTimeout(r, 40)); assert.strictEqual(await m.cmd('GET', 'k'), null, 'le verrou expire');
+  const db = require('./stockage').memoire(), envoi = a => repondre(a, db);
+  const ok = async a => { const [c, r] = await envoi(a); assert.strictEqual(c, 200, r.erreur); return r; };
+  const t1 = await ok({ op: 'creer' }), t2 = await ok({ op: 'creer' }), code = t1.code;
+  assert.match(code, /^[A-HJ-NP-Z]{4}$/); assert.notStrictEqual(code, t2.code);
+  const a = await ok({ op: 'rejoindre', code: code.toLowerCase(), equipe: 'A' }), b = await ok({ op: 'rejoindre', code, equipe: 'B' });
+  assert.strictEqual(a.moi, 'A'); assert.deepStrictEqual((await ok({ op: 'etat', code })).enLigne, ['A', 'B']);
+  assert.deepStrictEqual((await ok({ op: 'etat', code: t2.code })).equipes.A.inscrite, false, 'l\'autre partie reste vide');
+  await Promise.all([ok({ op: 'action', code, jeton: a.jeton, type: 'nom', nom: 'Rennes' }), ok({ op: 'action', code, jeton: b.jeton, type: 'nom', nom: 'Lutins' })]);
+  const n = (await ok({ op: 'etat', code })).equipes; assert.deepStrictEqual([n.A.nom, n.B.nom], ['Rennes', 'Lutins'], 'deux appuis en même temps : aucun perdu');
+  let [c, r] = await envoi({ op: 'hote', code, hote: t2.hote, type: 'lancer' }); assert.strictEqual(c, 400); assert.match(r.erreur, /Réservé/, 'le secret d\'une autre TV ne marche pas');
+  [c, r] = await envoi({ op: 'etat', code: 'ZZZZ' }); assert.strictEqual(c, 404); assert.ok(r.perdue);
+  [c, r] = await envoi({ op: 'etat', code: 'AB' }); assert.match(r.erreur, /4 lettres/);
+  [c, r] = await envoi({ op: 'action', code, jeton: 'faux', type: 'lancer' }); assert.match(r.erreur, /équipe/);
+  await ok({ op: 'hote', code, hote: t1.hote, type: 'reglages', deviner: 15 });
+  await ok({ op: 'action', code, jeton: a.jeton, type: 'lancer' });
+  [c, r] = await envoi({ op: 'rejoindre', code, equipe: 'A' }); assert.match(r.erreur, /déjà son téléphone/, 'pas de vol d\'équipe en pleine partie');
+  const tv = await ok({ op: 'etat', code }), jAut = tv.auteur === 'A' ? a.jeton : b.jeton, jCh = tv.auteur === 'A' ? b.jeton : a.jeton;
+  assert.strictEqual(tv.r, undefined); assert.strictEqual((await ok({ op: 'etat', code, jeton: jCh })).r, undefined, 'secret gardé');
+  assert.ok((await ok({ op: 'etat', code, jeton: jAut })).r, 'les bluffeurs voient la réponse');
+  assert.strictEqual((await ok({ op: 'action', code, jeton: jAut, type: 'bluffs', faux: ['x1', 'x2'] })).phase, 'deviner');
+  const p = JSON.parse(await db.cmd('GET', 'vob:' + code)); p.jeu.limite = Date.now() - 1; await db.cmd('SET', 'vob:' + code, JSON.stringify(p));
+  assert.strictEqual((await ok({ op: 'etat', code })).phase, 'reveler', 'chrono écoulé : révélé à la demande d\'état suivante');
+  await db.cmd('HSET', 'vob:' + code + ':vu', b.jeton, Date.now() - 6000);
+  assert.deepStrictEqual((await ok({ op: 'etat', code })).enLigne, ['A'], 'téléphone muet depuis 5 s : déconnecté');
+  [c, r] = await envoi([1]); assert.match(r.erreur, /illisible/);
+  console.log('ok : parties à 2 et 3 équipes, saisies et secrets vérifiés, parties par code,', toutes.length, 'questions');
+})().catch(e => { console.error(e); process.exitCode = 1; });

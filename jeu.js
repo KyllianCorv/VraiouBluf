@@ -22,7 +22,10 @@ class Jeu {
     if (!this.pioche.length) this.pioche = this.melange(this.Q.map((_, i) => i));
     this.carte = this.Q[this.pioche.pop()]; this.tirage++; this.minuter('ecrire');
   }
-  rejoindre(e, jeton) { // shortcut: le dernier téléphone qui rejoint une équipe la prend, suffisant en famille ; ajouter un code si des inconnus sont sur le Wi-Fi
+  // Sauvegarde entre deux appels (Vercel) : tout sauf la pioche de questions et le hasard, remis au chargement.
+  toJSON() { const { Q, rnd, ...o } = this; return o; }
+  static depuis(questions, o) { return Object.assign(new Jeu(questions), o); }
+  rejoindre(e, jeton) { // shortcut: avec le code de la partie, le dernier téléphone qui rejoint une équipe la prend ; ajouter un code d'équipe si des inconnus ont le code
     if (!IDS.includes(e)) throw Error('Équipe inconnue.');
     const eq = this.equipes[e];
     for (const k of IDS) if (k !== e && jeton && this.equipes[k].jeton === jeton) this.equipes[k].jeton = null; // changement d'équipe : libère l'ancienne
@@ -30,7 +33,7 @@ class Jeu {
     return eq.jeton;
   }
   minuter(phase) { const d = this.reglages[phase]; this.duree = d; this.limite = d ? Date.now() + d * 1000 : null; }
-  tic(t = Date.now()) { // appelé par le serveur : temps écoulé pour deviner, on révèle avec les choix déjà faits
+  tic(t = Date.now()) { // appelé à chaque demande d'état : temps écoulé pour deviner, on révèle avec les choix déjà faits
     // shortcut: le chrono « ecrire » est seulement affiché (personne ne peut inventer les bluffs à leur place) ; passer la question à 0 si les équipes traînent.
     if (this.phase !== 'deviner' || !this.limite || t < this.limite) return false;
     this.reveler(); return true;

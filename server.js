@@ -1,8 +1,8 @@
 'use strict';
-// Serveur local : la TV (localhost) affiche, les deux téléphones jouent. Chaque connexion reçoit sa propre vue.
+// Serveur local : le même jeu que sur Vercel (salles.js), avec les parties gardées en mémoire tant que la fenêtre est ouverte.
 const http = require('http'), fs = require('fs'), path = require('path'), os = require('os'), { exec } = require('child_process');
-const { Jeu, IDS } = require('./jeu');
-const jeu = new Jeu(require('./questions'));
+const { repondre } = require('./salles');
+const db = require('./stockage').memoire();
 const PORT = Number(process.env.PORT) || 3000;
 const PUB = path.join(__dirname, 'public');
 
@@ -17,7 +17,6 @@ function adresses() { // l'adresse Wi-Fi d'abord, les cartes virtuelles en derni
     }
   return out.sort((a, b) => b.s - a.s).map(a => a.url);
 }
-const estHote = req => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
 const envoyer = (res, code, corps) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(corps)); };
 
 // Fichiers statiques : liste blanche d'extensions, pas de sortie du dossier public.
@@ -31,15 +30,6 @@ function statique(res, p) {
   return true;
 }
 
-const clients = new Set();
-const enLigne = () => IDS.filter(e => [...clients].some(c => jeu.equipeDe(c.jeton) === e));
-function diffuser() {
-  const urls = adresses(), on = enLigne();
-  for (const c of clients) c.res.write('data: ' + JSON.stringify({ ...jeu.vue(jeu.equipeDe(c.jeton)), urls, enLigne: on }) + '\n\n');
-}
-setInterval(() => { for (const c of clients) c.res.write(': ping\n\n'); }, 15000);
-setInterval(() => { if (jeu.tic()) diffuser(); }, 400); // chrono de la phase « deviner » écoulé
-
 function lire(req) {
   return new Promise((ok, ko) => { let b = ''; req.on('data', d => { if (b.length <= 4000) b += d; }); req.on('end', () => (b.length > 4000 ? ko(Error('Envoi trop lourd.')) : ok(b))); req.on('error', ko); });
 }
@@ -48,33 +38,13 @@ http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://x');
     if (req.method === 'GET') {
-      if (url.pathname === '/events') {
-        res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
-        const c = { res, jeton: url.searchParams.get('jeton') || null };
-        clients.add(c); res.write('retry: 2000\n\n');
-        req.on('close', () => { clients.delete(c); diffuser(); });
-        return diffuser();
-      }
       if (statique(res, url.pathname)) return;
       return envoyer(res, 404, { erreur: 'introuvable' });
     }
-    if (req.method !== 'POST') return envoyer(res, 404, { erreur: 'introuvable' });
+    if (req.method !== 'POST' || url.pathname !== '/api/jeu') return envoyer(res, 404, { erreur: 'introuvable' });
     let a; try { a = JSON.parse((await lire(req)) || '{}'); } catch (e) { throw Error(e.message === 'Envoi trop lourd.' ? e.message : 'Envoi illisible.'); }
-    if (!a || typeof a !== 'object' || Array.isArray(a)) throw Error('Envoi illisible.');
-    if (url.pathname === '/rejoindre') {
-      // en pleine partie, un 2e téléphone ne vole pas une équipe connectée : il verrait la vraie réponse
-      if (!['lobby', 'fin'].includes(jeu.phase) && enLigne().includes(a.equipe) && jeu.equipeDe(a.jeton) !== a.equipe) throw Error('Cette équipe a déjà son téléphone.');
-      const jeton = jeu.rejoindre(a.equipe, a.jeton); envoyer(res, 200, { jeton }); return diffuser(); }
-    if (url.pathname === '/hote') {
-      if (!estHote(req)) throw Error('Réservé à l\'ordinateur de la TV.');
-      jeu.hote(a); envoyer(res, 200, { ok: true }); return diffuser();
-    }
-    if (url.pathname === '/action') {
-      const e = jeu.equipeDe(a.jeton);
-      if (!e) throw Error('Choisissez à nouveau votre équipe.');
-      jeu.action(e, a); envoyer(res, 200, { ok: true }); return diffuser();
-    }
-    envoyer(res, 404, { erreur: 'introuvable' });
+    const [code, corps] = await repondre(a, db);
+    envoyer(res, code, { ...corps, urls: adresses() }); // le QR de la TV pointe vers l'adresse Wi-Fi du PC
   } catch (e) { if (!res.headersSent) envoyer(res, 400, { erreur: e.message }); }
 }).listen(PORT, '0.0.0.0', () => {
   console.log('\n  Vrai ou Bluff\n');

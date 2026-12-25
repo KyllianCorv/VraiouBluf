@@ -1,7 +1,11 @@
 'use strict';
 // Téléphone d'une équipe. L'écran n'est redessiné que quand l'étape change, pour ne pas effacer ce qu'on tape.
 const $ = s => document.querySelector(s);
-let jeton = localStorage.getItem('vob-jeton'), S = null, cle = null, es = null, sel = null, choisir = false;
+// Partie rejointe : son code (4 lettres, sur la TV ou dans le QR) et le jeton de l'équipe, gardés si la page se recharge.
+let salle = JSON.parse(localStorage.getItem('vob-salle') || 'null') || {}, S = null, cle = null, sel = null, choisir = false, seq = 0, vu = 0;
+const garder = () => localStorage.setItem('vob-salle', JSON.stringify(salle));
+const lien = (new URLSearchParams(location.search).get('c') || '').toUpperCase();
+if (lien) { if (lien !== salle.code) { salle = { code: lien }; garder(); } history.replaceState(null, '', location.pathname); } // QR scanné : nouvelle partie
 
 function h(tag, props, ...enfants) { // textContent partout : les noms d'équipe et les bluffs viennent des joueurs
   const el = document.createElement(tag);
@@ -14,28 +18,37 @@ function h(tag, props, ...enfants) { // textContent partout : les noms d'équipe
   return el;
 }
 let minuteur;
-function toast(t) { document.activeElement.blur(); /* le clavier masquerait le message */ const el = $('#toast'); el.textContent = t; el.classList.add('vu'); clearTimeout(minuteur); minuteur = setTimeout(() => el.classList.remove('vu'), 3500); }
-async function post(url, a) {
-  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(a) });
-  const j = await r.json().catch(() => ({ erreur: 'Le jeu ne répond pas.' }));
-  if (j.erreur) { toast(j.erreur); throw Error(j.erreur); }
+function toast(t, doux) { if (!doux) document.activeElement.blur(); /* le clavier masquerait le message */ const el = $('#toast'); el.textContent = t; el.classList.add('vu'); clearTimeout(minuteur); minuteur = setTimeout(() => el.classList.remove('vu'), 3500); }
+async function post(a, sondage) { // sondage : pas de clavier fermé en pleine saisie si le réseau flanche
+  const id = ++seq;
+  const r = await fetch('/api/jeu', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...a, code: salle.code, jeton: salle.jeton }) }).catch(() => null);
+  const j = r ? await r.json().catch(() => ({ erreur: 'Le jeu ne répond pas.' })) : { erreur: 'Connexion perdue, nouvel essai…' };
+  if (j.perdue) { salle = {}; garder(); S = null; ecranCode(); }
+  if (j.erreur) { toast(j.erreur, sondage && !j.perdue); throw Error(j.erreur); }
+  if (j.jeton) { salle.jeton = j.jeton; garder(); }
+  if (id > vu) { vu = id; S = j; rendre(); } // une réponse partie avant une autre plus récente ne fait pas revenir l'écran en arrière
   return j;
 }
 const act = a => { // boutons bloqués pendant l'envoi : un double appui n'envoie pas deux fois
   const b = [...document.querySelectorAll('#ecran button')]; b.forEach(x => x.disabled = true);
-  return post('/action', { ...a, jeton }).finally(() => b.forEach(x => x.disabled = false));
+  return post({ op: 'action', ...a }).finally(() => b.forEach(x => x.disabled = false));
 };
-
-function connecter() {
-  if (es) es.close();
-  es = new EventSource('/events?jeton=' + encodeURIComponent(jeton || ''));
-  es.onmessage = e => { S = JSON.parse(e.data); rendre(); };
-  es.onerror = () => toast('Connexion perdue, reconnexion…');
-}
-document.addEventListener('visibilitychange', () => { if (!document.hidden && es && es.readyState === 2) connecter(); }); // téléphone en veille
-async function rejoindre(e) {
-  jeton = (await post('/rejoindre', { equipe: e, jeton })).jeton;
-  localStorage.setItem('vob-jeton', jeton); cle = null; choisir = false; connecter();
+// Pas de flux continu sur Vercel : le téléphone redemande l'état chaque seconde, et dès qu'il sort de veille.
+async function sonder() { if (salle.code) await post({ op: 'etat' }, true).catch(() => {}); setTimeout(sonder, 1000); }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && salle.code) post({ op: 'etat' }, true).catch(() => {}); });
+async function rejoindre(e) { await post({ op: 'rejoindre', equipe: e }); cle = null; choisir = false; rendre(); }
+function ecranCode() {
+  cle = null; $('#entete').classList.add('cache');
+  const champ = h('input', { class: 'code', maxlength: 4, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', placeholder: 'ABCD', 'aria-label': 'Code de la partie' });
+  $('#ecran').replaceChildren(
+    h('h1', { class: 'titre-or' }, 'Vrai ou Bluff'),
+    h('form', { onsubmit: ev => {
+      ev.preventDefault(); const c = champ.value.trim().toUpperCase();
+      if (!/^[A-Z]{4}$/.test(c)) return toast('Le code fait 4 lettres : il est affiché sur la TV.');
+      salle = { code: c }; garder(); post({ op: 'etat' }).catch(() => {});
+    } }, h('label', {}, 'Code de la partie, affiché sur la TV', champ), h('button', { class: 'gros', style: 'margin-top:.6em' }, 'Rejoindre')),
+    h('p', { class: 'attente' }, 'Ou scannez le QR code de la TV avec l\'appareil photo.'));
+  champ.focus();
 }
 
 const IDS = ['A', 'B', 'C'];
@@ -54,7 +67,8 @@ function rendre() {
     $('#score').textContent = S.phase === 'lobby' || !S.joueurs.includes(moi) ? '' : S.equipes[moi].score + ' pt' + (S.equipes[moi].score > 1 ? 's' : '') + (S.phase === 'fin' ? '' : '  ·  manche ' + S.manche + '/' + S.manches);
   }
   const k = [moi, S.phase, S.n, S.tirage, S.monChoix, S.phase === 'lobby' && (moi ? nom(moi) + (IDS.filter(e => S.equipes[e].inscrite).length > 1) : IDS.map(e => S.equipes[e].nom + S.equipes[e].inscrite))].join('|'); // ne pas effacer le nom en cours de saisie
-  finTemps = S.reste != null ? Date.now() + S.reste : null;
+  const fin = S.reste != null ? Date.now() + S.reste : null;
+  if (fin === null || finTemps === null || Math.abs(fin - finTemps) > 1000) finTemps = fin; // la réponse arrive avec un peu de retard : le chrono ne saute pas
   if (k === cle) return;
   if (navigator.vibrate && moi && S.joueurs.includes(moi)) { // le téléphone vibre quand c'est à nous ou au verdict
     if (S.phase === 'ecrire' && moi === S.auteur) navigator.vibrate(200);
@@ -71,6 +85,7 @@ function ecran(moi) {
     h('p', { class: 'attente' }, 'Choisissez votre équipe : un seul téléphone par équipe.'),
     ...IDS.map(e => h('button', { class: 'gros equipe ' + e, onclick: () => rejoindre(e).catch(() => {}) },
       nom(e), S.equipes[e].inscrite && e !== S.moi ? h('small', {}, 'déjà prise : touchez pour la reprendre') : null)),
+    h('button', { class: 'lien', onclick: () => { salle = {}; garder(); S = null; ecranCode(); } }, 'Partie ' + S.code + ' : changer de code'),
   ];
   const changer = h('button', { class: 'lien', onclick: () => { choisir = true; rendre(); } }, 'Changer d\'équipe');
   if (S.phase === 'lobby') {
@@ -154,4 +169,5 @@ setInterval(() => {
   if ($('#temps').textContent !== t) $('#temps').textContent = t;
   $('#temps').classList.toggle('urgent', r !== null && r <= 5);
 }, 250);
-connecter();
+if (!salle.code) ecranCode();
+sonder();
