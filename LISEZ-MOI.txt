@@ -1,0 +1,19 @@
+VRAI OU BLUFF : jeu de culture générale entre 2 ou 3 équipes
+
+1. Branchez le PC sur la TV (HDMI) et installez Node.js si besoin (https://nodejs.org).
+2. Double-cliquez sur LANCER.bat : l'écran du jeu s'ouvre dans le navigateur. Mettez-le en plein écran (F11).
+3. Faites 2 ou 3 équipes. Chaque équipe prend UN téléphone, connecté au même Wi-Fi que le PC, et scanne le QR code affiché sur la TV.
+4. Lancez la partie (sur la TV ou sur un téléphone).
+
+À chaque manche, une équipe lit sur son téléphone la question ET la vraie réponse, puis invente deux fausses réponses.
+Les autres équipes voient les trois réponses et doivent trouver la vraie (chacune vote en secret).
+Trouvée : +1 pour l'équipe qui cherche. Bluffée : +1 pour les bluffeurs, par équipe bluffée. Chaque équipe bluffe à son tour : 4 manches par équipe par défaut. La roue dentée de la TV règle le nombre de manches, les chronos, l'ambiance (Noël ou île au soleil), le son, et libère les équipes quand un téléphone affiche « déjà prise », entre deux parties.
+
+Ajouter des questions : ouvrez questions.js avec le Bloc-notes et copiez une ligne { q: "...", r: "...", theme: "..." },
+Laissez la fenêtre noire ouverte pendant toute la partie.
+Le PC ouvre le jeu mais pas les téléphones ? C'est le pare-feu Windows qui bloque Node.js (souvent quand le Wi-Fi est en réseau « Public ») :
+menu Démarrer > « Autoriser une application via le Pare-feu Windows » > Modifier les paramètres > cochez Privé ET Public sur chaque ligne Node.js.
+
+Décor et personnages : tirés des planches illustrées (public/img). L'écran TV remplit
+tout l'écran, quelle que soit sa taille. Les polices viennent d'internet ; sans connexion,
+le jeu marche quand même avec des polices de secours.

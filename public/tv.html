@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vrai ou Bluff</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Permanent+Marker&display=swap" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="tv" data-phase="lobby">
+<!-- Scène 16:9 : tes maquettes en fond (decor.js), tout le reste est placé en pixels de la maquette 1672×941 (--x, --y, --w, --h). -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-vrai" viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-bluff" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/></symbol>
+</svg>
+<p id="coupure" class="cache" role="alert">Connexion perdue… la fenêtre noire du serveur est-elle ouverte ?</p>
+<div id="scene">
+  <section id="accueil">
+    <button class="zone" id="btn-accueil" style="--x:84;--y:33;--w:88;--h:84" aria-label="Accueil"></button>
+    <button class="zone" id="btn-ecran" style="--x:1502;--y:33;--w:88;--h:86" aria-label="Réglages" title="Réglages"></button>
+    <button class="zone" id="jouer" style="--x:598;--y:746;--w:474;--h:138" aria-label="Jouer"></button>
+    <button class="zone" id="btn-regles" style="--x:84;--y:828;--w:238;--h:76" aria-label="Règles"></button>
+    <button class="zone" id="btn-stats" style="--x:1356;--y:828;--w:230;--h:76" aria-label="Stats"></button>
+    <p id="astuce" class="p" style="--x:600;--y:892;--w:470;--h:34">Il faut au moins 2 équipes pour jouer</p>
+    <div class="eq A p" style="--x:225;--y:634;--w:220;--h:50"><span class="nom"></span><span class="etat"></span></div>
+    <div class="eq C p" style="--x:712;--y:643;--w:262;--h:54"><span class="nom"></span><span class="etat"></span></div>
+    <div class="eq B p" style="--x:1290;--y:632;--w:200;--h:50"><span class="nom"></span><span class="etat"></span></div>
+    <div id="rejoindre" class="parchemin p" style="--x:1300;--y:150;--w:262;--h:292">
+      <p class="titre">Scannez pour jouer !</p>
+      <div id="qr" aria-label="QR code pour rejoindre"></div>
+      <p id="url"></p>
+    </div>
+    <div id="voile" class="cache"></div>
+    <div id="stats" class="parchemin panneau cache">
+      <h2>Stats de la soirée</h2>
+      <div id="tabstats"></div>
+      <button class="bois" id="fermer-stats">Fermer</button>
+    </div>
+    <div id="regles" class="parchemin panneau cache">
+      <h2>Comment on joue ?</h2>
+      <ol>
+        <li>Une équipe reçoit sur son téléphone une question <b>et sa vraie réponse</b>.</li>
+        <li>Elle invente <b>deux fausses réponses</b> plus vraies que nature.</li>
+        <li>Les autres équipes doivent retrouver <b>la vraie</b> parmi les trois cartes.</li>
+      </ol>
+      <p>Trouvée : <b>+1</b> pour l'équipe qui cherche. Bluffée : <b>+1</b> pour les bluffeurs. Chacun son tour de mentir !</p>
+      <button class="bois" id="fermer-regles">J'ai compris !</button>
+    </div>
+    <div id="reglages" class="parchemin panneau cache">
+      <h2>Réglages</h2>
+      <div class="reglage" data-k="tours"><span>Manches par équipe<small class="total"></small></span><button class="bois" data-d="-1" aria-label="Moins">−</button><b></b><button class="bois" data-d="1" aria-label="Plus">+</button></div>
+      <div class="reglage" data-k="ecrire"><span>Temps pour inventer les bluffs</span><button class="bois" data-d="-1" aria-label="Moins">−</button><b></b><button class="bois" data-d="1" aria-label="Plus">+</button></div>
+      <div class="reglage" data-k="deviner"><span>Temps pour trouver la vraie<small>à zéro, on révèle tout seul</small></span><button class="bois" data-d="-1" aria-label="Moins">−</button><b></b><button class="bois" data-d="1" aria-label="Plus">+</button></div>
+      <div class="reglage"><span>Ambiance</span><button class="bois bascule" id="ambiance"></button></div>
+      <div class="reglage"><span>Équipes<small>libère les téléphones déjà inscrits</small></span><button class="bois bascule" id="liberer"></button></div>
+      <div class="reglage"><span>Sons et musique</span><button class="bois bascule" id="son"></button></div>
+      <div class="actions"><button class="bois" id="btn-plein">Plein écran</button><button class="bois" id="fermer-reglages">C'est réglé !</button></div>
+    </div>
+  </section>
+  <section id="jeu" class="cache">
+    <b id="chrono" class="p" style="--x:822;--y:38;--w:108;--h:76">–</b>
+    <div id="manche" class="p" style="--x:1405;--y:34;--w:222;--h:80"><span class="txt"></span><span class="points"></span></div>
+    <div id="question" class="p" style="--x:512;--y:280;--w:648;--h:240">
+      <span class="theme"></span><p class="q"></p><div id="podium"></div><p id="statut" role="status"></p>
+    </div>
+    <div id="reponses" class="p" style="--x:458;--y:590;--w:778;--h:194">
+      <div class="card rep"><div class="face avant bois"><i class="cadeau"></i><span class="lettre">A</span><p></p><span class="etiquettes"></span><em class="tampon"></em></div><div class="face dos bois"></div></div>
+      <div class="card rep"><div class="face avant bois"><i class="cadeau"></i><span class="lettre">B</span><p></p><span class="etiquettes"></span><em class="tampon"></em></div><div class="face dos bois"></div></div>
+      <div class="card rep"><div class="face avant bois"><i class="cadeau"></i><span class="lettre">C</span><p></p><span class="etiquettes"></span><em class="tampon"></em></div><div class="face dos bois"></div></div>
+    </div>
+    <div class="plaque A p" style="--x:156;--y:576;--w:234;--h:120"><span class="nom"></span><b class="pts"></b><span class="etat"></span><span class="role">Bluffe !</span></div>
+    <div class="plaque B p" style="--x:1290;--y:586;--w:236;--h:112"><span class="nom"></span><b class="pts"></b><span class="etat"></span><span class="role">Bluffe !</span></div>
+    <div class="plaque C p" style="--x:716;--y:798;--w:240;--h:104"><span class="nom"></span><b class="pts"></b><span class="etat"></span><span class="role">Bluffe !</span></div>
+    <div id="boutons"></div>
+  </section>
+</div>
+<script src="decor.js"></script>
+<script src="kit.js"></script>
+<script src="qr.js"></script>
+<script src="effets.js"></script>
+<script src="tv.js"></script>
+</body>
+</html>

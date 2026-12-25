@@ -1,0 +1,157 @@
+'use strict';
+// Téléphone d'une équipe. L'écran n'est redessiné que quand l'étape change, pour ne pas effacer ce qu'on tape.
+const $ = s => document.querySelector(s);
+let jeton = localStorage.getItem('vob-jeton'), S = null, cle = null, es = null, sel = null, choisir = false;
+
+function h(tag, props, ...enfants) { // textContent partout : les noms d'équipe et les bluffs viennent des joueurs
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (v !== false && v != null) el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const x of enfants.flat()) if (x != null && x !== false) el.append(typeof x === 'string' ? x.replace(/ ([!?:;])/g, '\u00a0$1') : x); // pas de « ! » seul en début de ligne
+  return el;
+}
+let minuteur;
+function toast(t) { document.activeElement.blur(); /* le clavier masquerait le message */ const el = $('#toast'); el.textContent = t; el.classList.add('vu'); clearTimeout(minuteur); minuteur = setTimeout(() => el.classList.remove('vu'), 3500); }
+async function post(url, a) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(a) });
+  const j = await r.json().catch(() => ({ erreur: 'Le jeu ne répond pas.' }));
+  if (j.erreur) { toast(j.erreur); throw Error(j.erreur); }
+  return j;
+}
+const act = a => { // boutons bloqués pendant l'envoi : un double appui n'envoie pas deux fois
+  const b = [...document.querySelectorAll('#ecran button')]; b.forEach(x => x.disabled = true);
+  return post('/action', { ...a, jeton }).finally(() => b.forEach(x => x.disabled = false));
+};
+
+function connecter() {
+  if (es) es.close();
+  es = new EventSource('/events?jeton=' + encodeURIComponent(jeton || ''));
+  es.onmessage = e => { S = JSON.parse(e.data); rendre(); };
+  es.onerror = () => toast('Connexion perdue, reconnexion…');
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && es && es.readyState === 2) connecter(); }); // téléphone en veille
+async function rejoindre(e) {
+  jeton = (await post('/rejoindre', { equipe: e, jeton })).jeton;
+  localStorage.setItem('vob-jeton', jeton); cle = null; choisir = false; connecter();
+}
+
+const IDS = ['A', 'B', 'C'];
+const nom = e => S.equipes[e].nom;
+const question = () => h('div', { class: 'qtel' }, h('small', {}, S.theme), S.q);
+const tableau = () => h('div', { class: 'tableau verre' }, [...S.joueurs].sort((a, b) => S.equipes[b].score - S.equipes[a].score)
+  .map(e => h('div', { class: e }, h('span', {}, nom(e)), h('span', {}, S.equipes[e].score + ' pt' + (S.equipes[e].score > 1 ? 's' : '')))));
+
+function rendre() {
+  document.documentElement.classList.toggle('noel', S.reglages.ambiance === 'noel');
+  const moi = choisir ? null : S.moi;
+  $('#entete').classList.toggle('cache', !moi);
+  if (moi) {
+    $('#entete').className = moi;
+    $('#moi').textContent = nom(moi);
+    $('#score').textContent = S.phase === 'lobby' || !S.joueurs.includes(moi) ? '' : S.equipes[moi].score + ' pt' + (S.equipes[moi].score > 1 ? 's' : '') + (S.phase === 'fin' ? '' : '  ·  manche ' + S.manche + '/' + S.manches);
+  }
+  const k = [moi, S.phase, S.n, S.tirage, S.monChoix, S.phase === 'lobby' && (moi ? nom(moi) + (IDS.filter(e => S.equipes[e].inscrite).length > 1) : IDS.map(e => S.equipes[e].nom + S.equipes[e].inscrite))].join('|'); // ne pas effacer le nom en cours de saisie
+  finTemps = S.reste != null ? Date.now() + S.reste : null;
+  if (k === cle) return;
+  if (navigator.vibrate && moi && S.joueurs.includes(moi)) { // le téléphone vibre quand c'est à nous ou au verdict
+    if (S.phase === 'ecrire' && moi === S.auteur) navigator.vibrate(200);
+    if (S.phase === 'reveler') navigator.vibrate((S.gains[moi] || 0) ? [60, 40, 60, 40, 120] : 350);
+  }
+  cle = k; sel = null;
+  $('#ecran').replaceChildren(...ecran(moi));
+  window.scrollTo(0, 0);
+}
+
+function ecran(moi) {
+  if (!moi) return [
+    h('h1', { class: 'titre-or' }, 'Vrai ou Bluff'),
+    h('p', { class: 'attente' }, 'Choisissez votre équipe : un seul téléphone par équipe.'),
+    ...IDS.map(e => h('button', { class: 'gros equipe ' + e, onclick: () => rejoindre(e).catch(() => {}) },
+      nom(e), S.equipes[e].inscrite && e !== S.moi ? h('small', {}, 'déjà prise : touchez pour la reprendre') : null)),
+  ];
+  const changer = h('button', { class: 'lien', onclick: () => { choisir = true; rendre(); } }, 'Changer d\'équipe');
+  if (S.phase === 'lobby') {
+    const champ = h('input', { value: nom(moi), maxlength: 20, autocomplete: 'off', 'aria-label': 'Nom de l\'équipe' });
+    const n = IDS.filter(e => S.equipes[e].inscrite).length;
+    return [
+      h('h2', {}, 'Bienvenue dans l\'équipe !'),
+      h('form', { onsubmit: ev => { ev.preventDefault(); act({ type: 'nom', nom: champ.value }).then(() => toast('Nom enregistré !'), () => {}); } },
+        h('label', {}, 'Trouvez-vous un nom qui claque', champ), h('button', { class: 'gros discret', style: 'margin-top:.6em' }, 'Renommer')),
+      n >= 2 ? h('button', { class: 'gros', onclick: () => act({ type: 'lancer' }).catch(() => {}) }, 'Lancer la partie')
+        : h('p', { class: 'attente' }, h('span', { class: 'point' }), 'En attente d\'une autre équipe…'),
+      h('p', { class: 'attente' }, 'À chaque manche, une équipe voit la vraie réponse et invente deux bluffs. Les autres doivent retrouver la vraie. Regardez la TV !'),
+      changer,
+    ];
+  }
+  if (!S.joueurs.includes(moi) && S.phase !== 'fin') return [
+    h('h2', {}, 'Partie en cours'),
+    h('p', { class: 'attente' }, 'Vous êtes arrivés en cours de partie : vous jouerez à la prochaine partie. En attendant, profitez du spectacle sur la TV !'),
+    changer,
+  ];
+  const auteur = S.auteur;
+  if (S.phase === 'ecrire' && moi === auteur) {
+    const f = [0, 1].map(() => h('input', { maxlength: 60, autocomplete: 'off', required: true, placeholder: 'Une réponse fausse mais crédible' }));
+    return [
+      h('h2', {}, 'À vous de bluffer !'),
+      question(),
+      h('div', { class: 'vraie-rep verre' }, 'La vraie réponse (chut !)', h('b', {}, S.r)),
+      h('form', { onsubmit: ev => { ev.preventDefault(); act({ type: 'bluffs', faux: f.map(x => x.value) }).catch(() => {}); } },
+        h('label', {}, 'Bluff n°1', f[0]), h('label', { style: 'margin-top:.8em' }, 'Bluff n°2', f[1]),
+        h('button', { class: 'gros', style: 'margin-top:1em' }, 'Envoyer nos bluffs')),
+      h('p', { class: 'attente' }, 'Astuce : imitez la vraie réponse (même genre, même longueur).'),
+      h('button', { class: 'lien', onclick: () => act({ type: 'changer' }).catch(() => {}) }, 'Question trop dure ? En piocher une autre'),
+    ];
+  }
+  if (S.phase === 'ecrire') return [
+    h('p', { class: 'attente' }, h('span', { class: 'point' }), nom(auteur) + ' prépare ses bluffs…'),
+    question(),
+    h('p', { class: 'attente' }, 'Réfléchissez déjà à la réponse !'),
+  ];
+  if (S.phase === 'deviner' && moi !== auteur && S.monChoix == null) {
+    const valider = h('button', { class: 'gros', disabled: true, onclick: () => act({ type: 'choisir', i: sel }).catch(() => {}) }, 'C\'est notre choix');
+    const boutons = S.choix.map((t, i) => h('button', { class: 'choix', onclick: () => {
+      sel = i; boutons.forEach((b, j) => b.classList.toggle('sel', j === i)); valider.disabled = false; valider.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    } }, h('span', { class: 'l' }, 'ABC'[i]), t));
+    return [h('h2', {}, 'Laquelle est la vraie ?'), question(), ...boutons, valider];
+  }
+  if (S.phase === 'deviner' && moi !== auteur) return [
+    h('p', { class: 'resultat' }, 'Choix envoyé !'),
+    h('p', { class: 'attente' }, h('span', { class: 'point' }), 'On attend les autres équipes…'),
+    h('div', { class: 'qtel' }, h('small', {}, 'Votre choix'), S.choix[S.monChoix]),
+  ];
+  if (S.phase === 'deviner') return [
+    h('p', { class: 'attente' }, h('span', { class: 'point' }), 'Les autres équipes cherchent la vraie réponse…'),
+    h('h2', { style: 'text-align:center' }, 'Gardez votre sérieux !'),
+    question(),
+  ];
+  if (S.phase === 'reveler') {
+    const g = S.gains[moi] || 0;
+    const titre = moi === auteur ? (g ? 'Bluff réussi !' : 'Démasqués !') : (S.picks[moi] === S.vrai ? 'Bien vu !' : 'Bluffés !');
+    return [
+      h('p', { class: 'resultat' }, titre),
+      h('p', { class: 'attente' }, g ? '+' + g + ' point' + (g > 1 ? 's' : '') + ' pour vous' : 'Pas de point cette fois'),
+      h('div', { class: 'vraie-rep verre' }, 'La vraie réponse', h('b', {}, S.r)),
+      tableau(),
+      h('button', { class: 'gros', onclick: () => act({ type: 'suivant' }).catch(() => {}) }, S.manche >= S.manches ? 'Résultat final' : 'Manche suivante'),
+    ];
+  }
+  // fin
+  const top = Math.max(...S.joueurs.map(e => S.equipes[e].score)), premiers = S.joueurs.filter(e => S.equipes[e].score === top);
+  return [
+    h('p', { class: 'resultat' }, !S.joueurs.includes(moi) ? 'Partie finie !' : !premiers.includes(moi) ? 'Perdu…' : premiers.length > 1 ? 'Égalité !' : 'Victoire !'),
+    tableau(),
+    h('button', { class: 'gros', onclick: () => act({ type: 'lancer' }).catch(() => {}) }, 'Rejouer'),
+  ];
+}
+
+// Temps restant, envoyé par le serveur en ms (rien si la partie est réglée « sans chrono »).
+let finTemps = null;
+setInterval(() => {
+  const r = finTemps ? Math.max(0, Math.ceil((finTemps - Date.now()) / 1000)) : null, t = r === null || $('#entete').classList.contains('cache') ? '' : r + ' s';
+  if ($('#temps').textContent !== t) $('#temps').textContent = t;
+  $('#temps').classList.toggle('urgent', r !== null && r <= 5);
+}, 250);
+connecter();
