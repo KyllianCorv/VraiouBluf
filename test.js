@@ -88,7 +88,7 @@ const R2 = Jeu.depuis(Q, JSON.parse(JSON.stringify(R))), sans = v => { delete v.
 for (const e of [null, 'A', 'B']) assert.deepStrictEqual(sans(R2.vue(e)), sans(R.vue(e)));
 assert.ok(!('Q' in JSON.parse(JSON.stringify(R))), 'la pioche de questions n\'est pas sauvegardée');
 const toutes = require('./questions');
-assert.ok(toutes.length >= 300 && toutes.every(x => x.q && x.r && x.theme), 'pioche complète');
+assert.ok(toutes.length >= 700 && toutes.every(x => x.q && x.r && x.theme), 'pioche complète');
 
 // Parties par code (salles.js) sur la base en mémoire : deux parties à la fois, secret de la TV, verrou, présence, chrono paresseux.
 (async () => {

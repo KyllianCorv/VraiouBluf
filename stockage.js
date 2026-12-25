@@ -15,7 +15,7 @@ function upstash(url, cle) {
   };
 }
 
-// Redis Cloud gratuit (Vercel > Storage > Redis, variable REDIS_URL) : 30 Mo, 100 commandes/s, 30 connexions, aucune limite par mois.
+// Redis Cloud gratuit (Vercel > Storage > Redis, variable REDIS_URL) : 30 Mo, 100 commandes/s, 30 connexions, 5 Go de réseau par mois.
 function redis(url) {
   // chargé seulement ici : le jeu sur le PC n'en a pas besoin. Pas de reconnexion en boucle ni de file d'attente : une demande échoue vite, la suivante rouvre la connexion.
   const client = require('redis').createClient({ url, disableOfflineQueue: true, socket: { connectTimeout: 4000, reconnectStrategy: false } });
