@@ -12,18 +12,19 @@ async function api(a) {
   const r = await fetch('/api/jeu', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(a) }).catch(() => null);
   const j = r ? await r.json().catch(() => ({ erreur: 'Le jeu ne répond pas.' })) : { erreur: 'Connexion perdue… nouvel essai dans un instant.' };
   if (j.perdue) { salle = null; localStorage.removeItem('vob-salle-tv'); } // partie effacée (12 h sans jouer) : on en crée une autre
-  if (j.erreur) throw Object.assign(Error(j.erreur), { perdue: j.perdue });
+  if (j.erreur) throw Object.assign(Error(j.erreur), { perdue: j.perdue, pause: j.pause });
   if (id > vu) { vu = id; maj(j); } // une réponse partie avant une autre plus récente ne fait pas revenir l'écran en arrière
   return j;
 }
 const post = a => api({ op: 'hote', ...salle, ...a }).catch(e => { $('#statut').textContent = e.message; });
-async function sonder() {
+async function sonder() { // toutes les 2 s : de quoi jouer ~30 h par mois dans le quota gratuit ; quota atteint ou base absente : une fois par minute
+  let attente = 2000;
   try {
     if (!salle) { const j = await api({ op: 'creer' }); salle = { code: j.code, hote: j.hote }; localStorage.setItem('vob-salle-tv', JSON.stringify(salle)); }
     else await api({ op: 'etat', code: salle.code });
     $('#coupure').classList.add('cache');
-  } catch (e) { if (!e.perdue) { $('#coupure').textContent = e.message; $('#coupure').classList.remove('cache'); } }
-  setTimeout(sonder, 1000);
+  } catch (e) { if (e.pause) attente = 60000; if (!e.perdue) { $('#coupure').textContent = e.message; $('#coupure').classList.remove('cache'); } }
+  setTimeout(sonder, attente);
 }
 
 // --- Plein écran : roue dentée, touche F, ou tout premier clic sur la TV.

@@ -24,7 +24,7 @@ async function post(a, sondage) { // sondage : pas de clavier fermé en pleine s
   const r = await fetch('/api/jeu', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...a, code: salle.code, jeton: salle.jeton }) }).catch(() => null);
   const j = r ? await r.json().catch(() => ({ erreur: 'Le jeu ne répond pas.' })) : { erreur: 'Connexion perdue, nouvel essai…' };
   if (j.perdue) { salle = {}; garder(); S = null; ecranCode(); }
-  if (j.erreur) { toast(j.erreur, sondage && !j.perdue); throw Error(j.erreur); }
+  if (j.erreur) { toast(j.erreur, sondage && !j.perdue); throw Object.assign(Error(j.erreur), { pause: j.pause }); }
   if (j.jeton) { salle.jeton = j.jeton; garder(); }
   if (id > vu) { vu = id; S = j; rendre(); } // une réponse partie avant une autre plus récente ne fait pas revenir l'écran en arrière
   return j;
@@ -33,8 +33,8 @@ const act = a => { // boutons bloqués pendant l'envoi : un double appui n'envoi
   const b = [...document.querySelectorAll('#ecran button')]; b.forEach(x => x.disabled = true);
   return post({ op: 'action', ...a }).finally(() => b.forEach(x => x.disabled = false));
 };
-// Pas de flux continu sur Vercel : le téléphone redemande l'état chaque seconde, et dès qu'il sort de veille.
-async function sonder() { if (salle.code) await post({ op: 'etat' }, true).catch(() => {}); setTimeout(sonder, 1000); }
+// Pas de flux continu sur Vercel : le téléphone redemande l'état toutes les 2 s (une fois par minute si le quota est atteint), et dès qu'il sort de veille.
+async function sonder() { let t = 2000; if (salle.code) await post({ op: 'etat' }, true).catch(e => { if (e.pause) t = 60000; }); setTimeout(sonder, t); }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && salle.code) post({ op: 'etat' }, true).catch(() => {}); });
 async function rejoindre(e) { await post({ op: 'rejoindre', equipe: e }); cle = null; choisir = false; rendre(); }
 function ecranCode() {

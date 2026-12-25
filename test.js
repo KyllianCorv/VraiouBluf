@@ -119,6 +119,25 @@ assert.ok(toutes.length >= 300 && toutes.every(x => x.q && x.r && x.theme), 'pio
   assert.strictEqual((await ok({ op: 'etat', code })).phase, 'reveler', 'chrono écoulé : révélé à la demande d\'état suivante');
   await db.cmd('HSET', 'vob:' + code + ':vu', b.jeton, Date.now() - 6000);
   assert.deepStrictEqual((await ok({ op: 'etat', code })).enLigne, ['A'], 'téléphone muet depuis 5 s : déconnecté');
+  assert.strictEqual((await ok({ op: 'etat', code, jeton: b.jeton })).enLigne, null, 'le téléphone ne lit pas qui est en ligne (une commande de moins)');
+  assert.deepStrictEqual((await ok({ op: 'etat', code })).enLigne, ['A', 'B'], 'le téléphone qui redemande l\'état revient en ligne');
   [c, r] = await envoi([1]); assert.match(r.erreur, /illisible/);
+  // Quota Upstash : compté seulement sur Upstash, plus de nouvelle partie à 80 %, plus rien à 95 %, erreur de la base gratuite traduite.
+  const cq = 'vob:quota:' + new Date().toISOString().slice(0, 7), frais = () => { delete require.cache[require.resolve('./salles')]; return require('./salles').repondre; };
+  assert.strictEqual(await db.cmd('GET', cq), null, 'le jeu sur le PC ne compte rien');
+  let rq = frais(); const dq = Object.assign(require('./stockage').memoire(), { compteur: true });
+  [c, r] = await rq({ op: 'creer' }, dq, () => 0); assert.strictEqual(c, 200); const cq2 = r.code;
+  assert.strictEqual(+(await dq.cmd('GET', cq)), 21, 'creer = GET du compteur + SET, comptés ×10, + le INCRBY');
+  await rq({ op: 'etat', code: cq2 }, dq, () => 0.5); assert.strictEqual(+(await dq.cmd('GET', cq)), 21, '9 demandes sur 10 ne sont pas comptées');
+  await dq.cmd('SET', cq, 400000);
+  [c, r] = await rq({ op: 'creer' }, dq, () => 0.5); assert.strictEqual(c, 503); assert.ok(r.pause); assert.match(r.erreur, /presque épuisé/);
+  [c, r] = await rq({ op: 'etat', code: cq2 }, dq, () => 0); assert.strictEqual(c, 200, 'à 80 %, la partie en cours continue');
+  await dq.cmd('SET', cq, 474990); await rq({ op: 'etat', code: cq2 }, dq, () => 0);
+  const plein = await dq.cmd('GET', cq);
+  [c, r] = await rq({ op: 'etat', code: cq2 }, dq, () => 0); assert.strictEqual(c, 503); assert.ok(r.pause); assert.match(r.erreur, /Rien n'est facturé/);
+  assert.strictEqual(await dq.cmd('GET', cq), plein, 'à 95 %, plus une seule commande');
+  rq = frais(); const morte = { compteur: true, cmd: async () => { throw Error('Base Redis : ERR max requests limit exceeded'); }, pipe: async () => { throw Error('Base Redis : ERR max requests limit exceeded'); } };
+  [c, r] = await rq({ op: 'etat', code: 'ABCD' }, morte, () => 0); assert.strictEqual(c, 503); assert.ok(r.pause); assert.match(r.erreur, /Quota gratuit/);
+  [c, r] = await rq({ op: 'creer' }, require('./stockage').memoire()); assert.strictEqual(c, 503, 'après le refus d\'Upstash, cette instance ne redemande plus rien ce mois-ci');
   console.log('ok : parties à 2 et 3 équipes, saisies et secrets vérifiés, parties par code,', toutes.length, 'questions');
 })().catch(e => { console.error(e); process.exitCode = 1; });

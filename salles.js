@@ -1,12 +1,17 @@
 'use strict';
 // Parties par code. Rien ne reste en mémoire entre deux appels (Vercel) : chaque demande recharge la partie depuis la base, la modifie, la range.
 // Demandes, toutes en POST /api/jeu : { op: 'creer' } (la TV), puis { op: 'etat' | 'rejoindre' | 'action' | 'hote', code, jeton | hote, … }.
-// shortcut: chaque écran redemande 'etat' chaque seconde (~40 000 commandes Redis/heure à 3 téléphones), passer à un service de push (Ably, Pusher) si le quota Upstash ne suffit plus.
+// shortcut: chaque écran redemande 'etat' toutes les 2 s (~15 000 commandes Redis/heure avec la TV et 3 téléphones, ~30 h de jeu par mois dans le quota gratuit), passer à un service de push (Ably, Pusher) s'il en faut plus.
 const crypto = require('crypto');
 const { Jeu, IDS } = require('./jeu');
 const Q = require('./questions');
 const DUREE = 12 * 3600, VU = 5000; // une partie oubliée s'efface après 12 h ; un téléphone muet depuis 5 s est « déconnecté »
 const LETTRES = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // sans I ni O, qu'on confond avec 1 et 0
+// Upstash gratuit : 500 000 commandes par mois, puis la base refuse tout (sans rien facturer). Le jeu s'arrête de lui-même avant : plus de nouvelle partie à 80 %, plus rien à 95 %.
+const QUOTA = 500000, NOUVELLES = 0.8, TOUT = 0.95, LIMITE = /requests? limit exceeded/i; // LIMITE : « ERR max requests limit exceeded » d'Upstash
+const mois = () => new Date().toISOString().slice(0, 7), cleQuota = () => 'vob:quota:' + mois();
+const PLEIN = 'Quota gratuit du mois atteint : le jeu en ligne reprend le 1er du mois prochain. Rien n\'est facturé.';
+let plein = null; // mois où le quota est atteint : cette instance ne dépense plus une seule commande jusqu'au mois suivant
 const cle = c => 'vob:' + c;
 const perdue = () => Object.assign(Error('Partie introuvable : vérifiez le code affiché sur la TV.'), { perdue: true });
 
@@ -38,11 +43,12 @@ async function passages(db, code, jeton) {
   return vus;
 }
 const enLigne = (jeu, vus) => IDS.filter(e => jeu.equipes[e].jeton && Date.now() - (vus[jeu.equipes[e].jeton] || 0) < VU);
-const vue = (jeu, jeton, vus, code) => ({ ...jeu.vue(jeu.equipeDe(jeton)), enLigne: enLigne(jeu, vus), code });
+const vue = (jeu, jeton, vus, code) => ({ ...jeu.vue(jeu.equipeDe(jeton)), enLigne: vus && enLigne(jeu, vus), code });
 
 async function traiter(a, db) {
   if (!a || typeof a !== 'object' || Array.isArray(a)) throw Error('Envoi illisible.');
   if (a.op === 'creer') {
+    if (db.compteur && +(await db.cmd('GET', cleQuota())) >= QUOTA * NOUVELLES) throw Object.assign(Error('Quota gratuit du mois presque épuisé : pas de nouvelle partie avant le 1er du mois prochain (les parties en cours continuent). Rien n\'est facturé.'), { pause: true });
     const p = { hote: crypto.randomBytes(12).toString('hex'), jeu: new Jeu(Q) };
     for (let i = 0; i < 20; i++) {
       const code = Array.from(crypto.randomBytes(4), b => LETTRES[b % LETTRES.length]).join('');
@@ -55,7 +61,8 @@ async function traiter(a, db) {
   if (a.op === 'etat') {
     let p = await charger(db, code);
     if (p.jeu.tic()) p = await verrouille(db, code, async q => (q.jeu.tic(), q)); // chrono « deviner » écoulé : on révèle
-    return vue(p.jeu, jeton, await passages(db, code, jeton), code);
+    if (jeton) { await db.cmd('HSET', cle(code) + ':vu', jeton, Date.now()); return vue(p.jeu, jeton, null, code); } // le téléphone signale son passage ; seule la TV affiche qui est en ligne
+    return vue(p.jeu, null, await passages(db, code, null), code);
   }
   if (a.op === 'rejoindre') return verrouille(db, code, async p => {
     // en pleine partie, un 2e téléphone ne vole pas une équipe connectée : il verrait la vraie réponse
@@ -78,10 +85,27 @@ async function traiter(a, db) {
   throw Error('Demande inconnue.');
 }
 
-// [statut HTTP, corps] : 404 + perdue quand le code ne correspond à aucune partie (la TV en recrée une, le téléphone redemande le code).
-async function repondre(a, db) {
-  try { return [200, await traiter(a, db)]; }
-  catch (e) { return [e.perdue ? 404 : 400, { erreur: e.message, perdue: !!e.perdue }]; }
+// Compte les commandes de la demande dans vob:quota:AAAA-MM (seulement sur Upstash : db.compteur).
+// shortcut: comptage tiré au sort (1 demande sur 10, comptée ×10) et remise à zéro supposée le 1er du mois (UTC) ; lire l'usage exact par l'API Upstash si l'écart gêne.
+async function compter(db, n, hasard) {
+  if (!db.compteur || !n || hasard() >= 0.1) return;
+  const inc = n * 10 + 1, v = +(await db.cmd('INCRBY', cleQuota(), inc)); // + 1 : ce INCRBY est facturé lui aussi
+  if (v === inc) await db.cmd('EXPIRE', cleQuota(), 40 * 86400); // première demande du mois
+  if (v >= QUOTA * TOUT) plein = mois();
+}
+
+// [statut HTTP, corps] : 404 + perdue quand le code ne correspond à aucune partie (la TV en recrée une, le téléphone redemande le code) ;
+// 503 + pause quand le quota est atteint (les écrans ne redemandent plus qu'une fois par minute).
+async function repondre(a, db, hasard = Math.random) {
+  if (plein === mois()) return [503, { erreur: PLEIN, pause: true }];
+  let n = 0;
+  const d = { compteur: db.compteur, cmd: (...c) => (n++, db.cmd(...c)), pipe: l => (n += l.length, db.pipe(l)) };
+  try { return [200, await traiter(a, d)]; }
+  catch (e) {
+    if (LIMITE.test(e.message)) { plein = mois(); return [503, { erreur: PLEIN, pause: true }]; } // la base gratuite a dit stop
+    return [e.perdue ? 404 : e.pause ? 503 : 400, { erreur: e.message, perdue: !!e.perdue, pause: !!e.pause }];
+  }
+  finally { await compter(db, n, hasard).catch(e => { if (LIMITE.test(e.message)) plein = mois(); }); }
 }
 
 module.exports = { repondre };

@@ -7,7 +7,7 @@ module.exports = async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST') return res.status(405).json({ erreur: 'POST seulement.' });
   const db = base();
-  if (!db) return res.status(500).json({ erreur: 'Base Redis non branchée : ajoutez Upstash Redis dans Vercel > Storage, puis redéployez.' });
+  if (!db) return res.status(500).json({ erreur: 'Base Redis non branchée : ajoutez Upstash Redis dans Vercel > Storage, puis redéployez.', pause: true });
   let a = req.body;
   if (typeof a === 'string') try { a = JSON.parse(a); } catch { a = null; }
   if (JSON.stringify(a ?? null).length > 4000) return res.status(413).json({ erreur: 'Envoi trop lourd.' });

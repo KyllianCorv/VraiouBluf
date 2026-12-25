@@ -11,6 +11,7 @@ function upstash(url, cle) {
   return {
     cmd: async (...c) => (await appel('', c.map(String))).result,
     pipe: async l => (await appel('/pipeline', l.map(c => c.map(String)))).map(x => { if (x.error) throw Error('Base Redis : ' + x.error); return x.result; }),
+    compteur: true, // chaque commande entame le quota gratuit : salles.js les compte
   };
 }
 
@@ -24,6 +25,7 @@ function memoire() { // seulement les commandes dont salles.js se sert
     if (op === 'EXPIRE') { if (x) x.fin = Date.now() + r[0] * 1000; return x ? 1 : 0; }
     if (op === 'HSET') { const h = x ? x.v : {}; h[r[0]] = String(r[1]); m.set(k, { v: h, fin: x && x.fin }); return 1; }
     if (op === 'HGETALL') return x ? Object.entries(x.v).flat() : [];
+    if (op === 'INCRBY') { const v = (x ? +x.v : 0) + +r[0]; m.set(k, { v: String(v), fin: x && x.fin }); return v; }
     if (op === 'SET') {
       const o = r.slice(1).map(String), i = o.findIndex(t => t === 'EX' || t === 'PX');
       if (o.includes('NX') && x) return null;
