@@ -1,5 +1,5 @@
 'use strict';
-// Deux bases qui parlent le même Redis : Upstash par HTTPS (sur Vercel), ou une petite imitation en mémoire (jeu lancé sur le PC, tests).
+// Trois bases qui parlent le même Redis : Redis Cloud ou Upstash (sur Vercel), ou une petite imitation en mémoire (jeu lancé sur le PC, tests).
 
 function upstash(url, cle) {
   const appel = async (chemin, corps) => {
@@ -11,9 +11,30 @@ function upstash(url, cle) {
   return {
     cmd: async (...c) => (await appel('', c.map(String))).result,
     pipe: async l => (await appel('/pipeline', l.map(c => c.map(String)))).map(x => { if (x.error) throw Error('Base Redis : ' + x.error); return x.result; }),
-    compteur: true, // chaque commande entame le quota gratuit : salles.js les compte
+    compteur: 500000, // offre Free : 500 000 commandes par mois, puis la base refuse tout ; salles.js s'arrête avant
   };
 }
+
+// Redis Cloud gratuit (Vercel > Storage > Redis, variable REDIS_URL) : 30 Mo, 100 commandes/s, 30 connexions, aucune limite par mois.
+function redis(url) {
+  // chargé seulement ici : le jeu sur le PC n'en a pas besoin. Pas de reconnexion en boucle ni de file d'attente : une demande échoue vite, la suivante rouvre la connexion.
+  const client = require('redis').createClient({ url, disableOfflineQueue: true, socket: { connectTimeout: 4000, reconnectStrategy: false } });
+  client.on('error', () => {}); // déjà renvoyées par cmd ; sans écouteur, Node arrêterait la fonction
+  let pret = null;
+  const cmd = async (...c) => {
+    let t;
+    try {
+      if (!client.isReady) await (pret ||= client.connect().finally(() => { pret = null; }));
+      return await Promise.race([client.sendCommand(c.map(String)), new Promise((_, non) => { t = setTimeout(non, 4000, Error('pas de réponse en 4 s')); })]);
+    } catch (e) {
+      if (client.isOpen && /4 s/.test(e.message)) client.destroy(); // connexion morte (instance Vercel endormie) : on la jette
+      throw Error('Base Redis : ' + e.message);
+    } finally { clearTimeout(t); }
+  };
+  // shortcut: le réseau gratuit (5 Go/mois) est suivi en commandes, en supposant au plus 5 Ko chacune (une partie rangée pèse ~2 Ko) ; compter les octets si les parties grossissent.
+  return { cmd, pipe: l => Promise.all(l.map(c => cmd(...c))), compteur: 1000000 }; // pipe : envoyées dans le même tour, dans l'ordre, sur la même connexion
+}
+let tcp = null; // un seul client par instance : la base gratuite n'accepte que 30 connexions
 
 function memoire() { // seulement les commandes dont salles.js se sert
   const m = new Map();
@@ -37,11 +58,12 @@ function memoire() { // seulement les commandes dont salles.js se sert
   return { cmd, pipe: async l => { const out = []; for (const c of l) out.push(await cmd(...c)); return out; } };
 }
 
-// Upstash ajouté au projet Vercel (onglet Storage) fournit ces variables ; sans elles, en local, la mémoire suffit.
+// Variables fournies par Vercel > Storage (Redis : REDIS_URL ; Upstash : KV_REST_API_*) ou ajoutées à la main ; sans elles, en local, la mémoire suffit.
 function base() {
   const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL, cle = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
   if (url && cle) return upstash(url, cle);
+  if (process.env.REDIS_URL) return tcp ||= redis(process.env.REDIS_URL);
   return process.env.VERCEL ? null : memoire(); // sur Vercel, chaque instance aurait sa propre mémoire : les téléphones ne verraient pas la même partie
 }
 
-module.exports = { base, memoire, upstash };
+module.exports = { base, memoire, upstash, redis };

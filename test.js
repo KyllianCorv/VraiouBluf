@@ -125,10 +125,14 @@ assert.ok(toutes.length >= 300 && toutes.every(x => x.q && x.r && x.theme), 'pio
   // Quota Upstash : compté seulement sur Upstash, plus de nouvelle partie à 80 %, plus rien à 95 %, erreur de la base gratuite traduite.
   const cq = 'vob:quota:' + new Date().toISOString().slice(0, 7), frais = () => { delete require.cache[require.resolve('./salles')]; return require('./salles').repondre; };
   assert.strictEqual(await db.cmd('GET', cq), null, 'le jeu sur le PC ne compte rien');
-  let rq = frais(); const dq = Object.assign(require('./stockage').memoire(), { compteur: true });
+  let rq = frais(); const dq = Object.assign(require('./stockage').memoire(), { compteur: 500000 });
   [c, r] = await rq({ op: 'creer' }, dq, () => 0); assert.strictEqual(c, 200); const cq2 = r.code;
-  assert.strictEqual(+(await dq.cmd('GET', cq)), 21, 'creer = GET du compteur + SET, comptés ×10, + le INCRBY');
-  await rq({ op: 'etat', code: cq2 }, dq, () => 0.5); assert.strictEqual(+(await dq.cmd('GET', cq)), 21, '9 demandes sur 10 ne sont pas comptées');
+  assert.strictEqual(+(await dq.cmd('GET', cq)), 41, 'creer = GET du compteur + INCRBY + EXPIRE de l\'heure + SET, comptés ×10, + le INCRBY');
+  for (let i = 1; i < 10; i++) assert.strictEqual((await rq({ op: 'creer' }, dq, () => 0.5))[0], 200);
+  [c, r] = await rq({ op: 'creer' }, dq, () => 0.5); assert.strictEqual(c, 503, '11e partie de l\'heure refusée'); assert.ok(r.pause); assert.match(r.erreur, /cette heure-ci/);
+  [c, r] = await rq({ op: 'etat', code: cq2 }, dq, () => 0.5); assert.strictEqual(c, 200, 'les parties en cours continuent');
+  await dq.cmd('DEL', 'vob:creees:' + new Date().toISOString().slice(0, 13));
+  await rq({ op: 'etat', code: cq2 }, dq, () => 0.5); assert.strictEqual(+(await dq.cmd('GET', cq)), 41, '9 demandes sur 10 ne sont pas comptées');
   await dq.cmd('SET', cq, 400000);
   [c, r] = await rq({ op: 'creer' }, dq, () => 0.5); assert.strictEqual(c, 503); assert.ok(r.pause); assert.match(r.erreur, /presque épuisé/);
   [c, r] = await rq({ op: 'etat', code: cq2 }, dq, () => 0); assert.strictEqual(c, 200, 'à 80 %, la partie en cours continue');
@@ -136,7 +140,7 @@ assert.ok(toutes.length >= 300 && toutes.every(x => x.q && x.r && x.theme), 'pio
   const plein = await dq.cmd('GET', cq);
   [c, r] = await rq({ op: 'etat', code: cq2 }, dq, () => 0); assert.strictEqual(c, 503); assert.ok(r.pause); assert.match(r.erreur, /Rien n'est facturé/);
   assert.strictEqual(await dq.cmd('GET', cq), plein, 'à 95 %, plus une seule commande');
-  rq = frais(); const morte = { compteur: true, cmd: async () => { throw Error('Base Redis : ERR max requests limit exceeded'); }, pipe: async () => { throw Error('Base Redis : ERR max requests limit exceeded'); } };
+  rq = frais(); const morte = { compteur: 500000, cmd: async () => { throw Error('Base Redis : ERR max requests limit exceeded'); }, pipe: async () => { throw Error('Base Redis : ERR max requests limit exceeded'); } };
   [c, r] = await rq({ op: 'etat', code: 'ABCD' }, morte, () => 0); assert.strictEqual(c, 503); assert.ok(r.pause); assert.match(r.erreur, /Quota gratuit/);
   [c, r] = await rq({ op: 'creer' }, require('./stockage').memoire()); assert.strictEqual(c, 503, 'après le refus d\'Upstash, cette instance ne redemande plus rien ce mois-ci');
   console.log('ok : parties à 2 et 3 équipes, saisies et secrets vérifiés, parties par code,', toutes.length, 'questions');

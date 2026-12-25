@@ -1,14 +1,15 @@
 'use strict';
 // Parties par code. Rien ne reste en mémoire entre deux appels (Vercel) : chaque demande recharge la partie depuis la base, la modifie, la range.
 // Demandes, toutes en POST /api/jeu : { op: 'creer' } (la TV), puis { op: 'etat' | 'rejoindre' | 'action' | 'hote', code, jeton | hote, … }.
-// shortcut: chaque écran redemande 'etat' toutes les 2 s (~15 000 commandes Redis/heure avec la TV et 3 téléphones, ~30 h de jeu par mois dans le quota gratuit), passer à un service de push (Ably, Pusher) s'il en faut plus.
+// shortcut: chaque écran redemande 'etat' toutes les 2 s (~15 000 commandes Redis/heure avec la TV et 3 téléphones, 4 commandes/s), passer à un service de push (Ably, Pusher) s'il en faut plus.
 const crypto = require('crypto');
 const { Jeu, IDS } = require('./jeu');
 const Q = require('./questions');
 const DUREE = 12 * 3600, VU = 5000; // une partie oubliée s'efface après 12 h ; un téléphone muet depuis 5 s est « déconnecté »
 const LETTRES = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // sans I ni O, qu'on confond avec 1 et 0
-// Upstash gratuit : 500 000 commandes par mois, puis la base refuse tout (sans rien facturer). Le jeu s'arrête de lui-même avant : plus de nouvelle partie à 80 %, plus rien à 95 %.
-const QUOTA = 500000, NOUVELLES = 0.8, TOUT = 0.95, LIMITE = /requests? limit exceeded/i; // LIMITE : « ERR max requests limit exceeded » d'Upstash
+// Garde-fous des bases gratuites (db.compteur = commandes gratuites par mois, donné par stockage.js) : plus de nouvelle partie à 80 % du mois, plus rien à 95 %,
+// et au plus PAR_HEURE nouvelles parties par heure (une partie ~4 commandes/s : 10 parties restent sous les 100/s de Redis Cloud gratuit).
+const NOUVELLES = 0.8, TOUT = 0.95, PAR_HEURE = 10, LIMITE = /requests? limit exceeded/i; // LIMITE : « ERR max requests limit exceeded » d'Upstash
 const mois = () => new Date().toISOString().slice(0, 7), cleQuota = () => 'vob:quota:' + mois();
 const PLEIN = 'Quota gratuit du mois atteint : le jeu en ligne reprend le 1er du mois prochain. Rien n\'est facturé.';
 let plein = null; // mois où le quota est atteint : cette instance ne dépense plus une seule commande jusqu'au mois suivant
@@ -48,7 +49,12 @@ const vue = (jeu, jeton, vus, code) => ({ ...jeu.vue(jeu.equipeDe(jeton)), enLig
 async function traiter(a, db) {
   if (!a || typeof a !== 'object' || Array.isArray(a)) throw Error('Envoi illisible.');
   if (a.op === 'creer') {
-    if (db.compteur && +(await db.cmd('GET', cleQuota())) >= QUOTA * NOUVELLES) throw Object.assign(Error('Quota gratuit du mois presque épuisé : pas de nouvelle partie avant le 1er du mois prochain (les parties en cours continuent). Rien n\'est facturé.'), { pause: true });
+    if (db.compteur && +(await db.cmd('GET', cleQuota())) >= db.compteur * NOUVELLES) throw Object.assign(Error('Quota gratuit du mois presque épuisé : pas de nouvelle partie avant le 1er du mois prochain (les parties en cours continuent). Rien n\'est facturé.'), { pause: true });
+    if (db.compteur) {
+      const h = 'vob:creees:' + new Date().toISOString().slice(0, 13), n = +(await db.cmd('INCRBY', h, 1));
+      if (n === 1) await db.cmd('EXPIRE', h, 3600);
+      if (n > PAR_HEURE) throw Object.assign(Error('Déjà ' + PAR_HEURE + ' parties créées cette heure-ci (limite de l\'offre gratuite) : réessayez dans un moment. Rien n\'est facturé.'), { pause: true });
+    }
     const p = { hote: crypto.randomBytes(12).toString('hex'), jeu: new Jeu(Q) };
     for (let i = 0; i < 20; i++) {
       const code = Array.from(crypto.randomBytes(4), b => LETTRES[b % LETTRES.length]).join('');
@@ -85,13 +91,13 @@ async function traiter(a, db) {
   throw Error('Demande inconnue.');
 }
 
-// Compte les commandes de la demande dans vob:quota:AAAA-MM (seulement sur Upstash : db.compteur).
-// shortcut: comptage tiré au sort (1 demande sur 10, comptée ×10) et remise à zéro supposée le 1er du mois (UTC) ; lire l'usage exact par l'API Upstash si l'écart gêne.
+// Compte les commandes de la demande dans vob:quota:AAAA-MM (seulement sur les bases en ligne : db.compteur).
+// shortcut: comptage tiré au sort (1 demande sur 10, comptée ×10) et remise à zéro supposée le 1er du mois (UTC) ; lire l'usage exact dans la console de la base si l'écart gêne.
 async function compter(db, n, hasard) {
   if (!db.compteur || !n || hasard() >= 0.1) return;
   const inc = n * 10 + 1, v = +(await db.cmd('INCRBY', cleQuota(), inc)); // + 1 : ce INCRBY est facturé lui aussi
   if (v === inc) await db.cmd('EXPIRE', cleQuota(), 40 * 86400); // première demande du mois
-  if (v >= QUOTA * TOUT) plein = mois();
+  if (v >= db.compteur * TOUT) plein = mois();
 }
 
 // [statut HTTP, corps] : 404 + perdue quand le code ne correspond à aucune partie (la TV en recrée une, le téléphone redemande le code) ;

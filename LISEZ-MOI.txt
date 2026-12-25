@@ -2,11 +2,15 @@ VRAI OU BLUFF : jeu de culture générale entre 2 ou 3 équipes
 
 SANS PC (en ligne) : ouvrez https://vraioubluf.vercel.app/tv sur la TV ou n'importe quel écran. Il affiche un code de 4 lettres et un QR code.
 Chaque équipe scanne le QR, ou ouvre https://vraioubluf.vercel.app et tape le code. Chaque écran TV a sa propre partie : plusieurs parties peuvent tourner en même temps.
-À faire une seule fois dans Vercel : votre projet > Storage > Create Database > Upstash for Redis (choisissez l'offre Free) > Connect Project, puis Deployments > Redeploy.
-Sans cette base, la TV affiche « Base Redis non branchée ». Choisissez bien Upstash : il fournit les variables KV_REST_API_URL et KV_REST_API_TOKEN que le jeu attend.
-Chaque écran redemande l'état du jeu toutes les 2 secondes : environ 15 000 commandes Redis par heure avec la TV et 3 téléphones, soit une trentaine d'heures de jeu par mois dans le quota gratuit (500 000 commandes).
-POUR NE JAMAIS PAYER : restez sur l'offre Hobby de Vercel et l'offre Free d'Upstash, et n'ajoutez de carte bancaire ni chez Vercel ni chez Upstash. Sans carte, rien ne peut être facturé : à la limite, le service s'arrête jusqu'au mois suivant.
-Le jeu se bride aussi de lui-même : plus de nouvelle partie à 80 % du quota du mois, plus rien à 95 %, avec un message à l'écran. Ce compte est approximatif : l'usage exact est dans Vercel > Storage > votre base.
+À faire une seule fois dans Vercel (gratuit, sans carte bancaire) : votre projet > Storage > Create Database > Redis (par Redis, pas Upstash).
+Région Washington, D.C. (East), RAM only, High Availability : None, offre « Free — 30 MB », puis connectez la base au projet et faites Deployments > Redeploy.
+Ne choisissez jamais une offre payante : si aucune offre gratuite n'apparaît, arrêtez-vous. Sans base, la TV affiche « Base Redis non branchée ».
+(Une base Upstash Free marche aussi : variables UPSTASH_REDIS_REST_URL et UPSTASH_REDIS_REST_TOKEN dans Vercel > Settings > Environment Variables.)
+POUR NE JAMAIS PAYER : restez sur l'offre Hobby de Vercel et l'offre Free de la base, ne cliquez jamais sur « Change plan », et n'ajoutez aucune carte bancaire. Sans carte, rien ne peut être facturé : à la limite, la base ralentit ou refuse les demandes.
+Garde-fous du jeu, pour ne jamais atteindre ces limites (Redis gratuit : 100 commandes/s, 5 Go de réseau par mois, 30 Mo) :
+- chaque écran redemande l'état toutes les 2 secondes : environ 4 commandes par seconde et 15 000 par heure pour une partie (TV + 3 téléphones) ;
+- au plus 10 nouvelles parties par heure ;
+- le jeu compte ses commandes du mois (1 million avec Redis, environ 60 h de jeu ; 500 000 avec Upstash, environ 30 h) : plus de nouvelle partie à 80 %, plus rien à 95 %, avec un message à l'écran. Tout reprend le 1er du mois suivant.
 
 AVEC LE PC (même Wi-Fi, sans internet) :
 1. Branchez le PC sur la TV (HDMI) et installez Node.js si besoin (https://nodejs.org).

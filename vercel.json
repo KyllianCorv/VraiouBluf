@@ -1,5 +1,6 @@
 {
   "outputDirectory": "public",
+  "functions": { "api/jeu.js": { "maxDuration": 10 } },
   "rewrites": [
     { "source": "/", "destination": "/tel.html" },
     { "source": "/tv", "destination": "/tv.html" }
